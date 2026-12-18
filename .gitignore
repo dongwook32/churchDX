@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+supabase/.temp/
+supabase/.branches/
+*.log
+*.tsbuildinfo
+browser-results/
+.ruff_cache/

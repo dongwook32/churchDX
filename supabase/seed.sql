@@ -1,0 +1,1 @@
+-- 계정과 원본 파일은 migrations 적용 후 scripts/seed.py에서 함께 생성합니다.

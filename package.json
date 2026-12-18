@@ -1,0 +1,7 @@
+{
+  "name": "church-dx",
+  "private": true,
+  "devDependencies": {
+    "supabase": "2.99.0"
+  }
+}
