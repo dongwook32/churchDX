@@ -12,3 +12,13 @@ supabase/.branches/
 *.tsbuildinfo
 browser-results/
 .ruff_cache/
+deploy/church-dx-render.zip
+deploy/church-dx-*.tar
+.web-output/
+.vscode/
+*.pem
+*.key
+*.pfx
+*.p12
+accounts.xml
+database.xml

@@ -1,1 +1,17 @@
-{"name":"교회GPT","short_name":"교회GPT","lang":"ko","start_url":"/dashboard","display":"standalone","background_color":"#ffffff","theme_color":"#17384D","icons":[{"src":"/mark.svg","type":"image/svg+xml","sizes":"any"}]}
+{
+  "id": "/dashboard",
+  "name": "교회GPT",
+  "short_name": "교회GPT",
+  "description": "교회 문서를 검색하고 답변의 근거와 원본을 확인하세요.",
+  "lang": "ko",
+  "start_url": "/dashboard",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f8fa",
+  "theme_color": "#17384D",
+  "icons": [
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" },
+    { "src": "/icon-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ]
+}

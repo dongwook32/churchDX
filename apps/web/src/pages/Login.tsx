@@ -3,6 +3,7 @@ import { Eye, EyeOff, ArrowRight, LockKeyhole } from "lucide-react";
 import { Brand } from "../layouts/Shell";
 import { auth } from "../services/api";
 import { Button } from "../components/ui/button";
+import { InstallApp } from "../features/InstallApp";
 export function Login({ message = "" }: { message?: string }) {
   const [show, see] = useState(false),
     [error, fail] = useState(""),
@@ -89,6 +90,7 @@ export function Login({ message = "" }: { message?: string }) {
           {busy ? "접속 중…" : "로그인"}
           <ArrowRight />
         </Button>
+        <InstallApp />
         <div className="flex items-center gap-2 justify-center mt-7 sub text-sm">
           <LockKeyhole size={15} />
           가상 자료를 사용하는 시연 환경입니다.

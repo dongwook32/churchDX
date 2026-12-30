@@ -1,8 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 const env = import.meta.env;
+const config = (name: string) =>
+  document.querySelector<HTMLMetaElement>(`meta[name="church-${name}"]`)?.content;
 export const auth = createClient(
-  new URL(env.VITE_SUPABASE_URL, location.origin).href,
-  env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  new URL(config("url") || env.VITE_SUPABASE_URL, location.origin).href,
+  config("key") || env.VITE_SUPABASE_PUBLISHABLE_KEY,
 ).auth;
 
 async function request(path: string, method = "GET", body?: unknown) {

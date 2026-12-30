@@ -2,6 +2,17 @@
 
 교회 담당자가 자료를 검수해 등록하고, 승인된 교인이 질문으로 문서를 찾은 뒤 근거 문단과 원본을 확인하는 웹앱입니다. 초기 자료와 인물은 모두 가상입니다. 기본값은 **DEMO MODE**입니다. 이 모드는 PostgreSQL 검색 결과를 발췌하고 금액을 직접 계산합니다. 외부 AI를 호출하지 않습니다.
 
+## 실행할 코드 선택
+
+| 경로 | 용도 |
+| --- | --- |
+| `apps/web` | 로컬 개발용 React 웹앱. 아래 Windows 실행 절차를 따릅니다. |
+| `deploy/demo-site` | [배포된 교회GPT](https://hwigyeong-church-dx.sweetbowl1025.chatgpt.site/login)의 React PWA와 인증·API 요청을 전달하는 Worker |
+| `apps/api` | 로컬과 Render에서 사용하는 FastAPI 서버 |
+| `supabase/migrations` | PostgreSQL 스키마, RLS 정책 및 검색 함수 |
+
+배포용 웹앱은 저장소 루트에서 `npm --prefix deploy/demo-site ci` 후 `npm --prefix deploy/demo-site run build`로 빌드합니다. GitHub에 커밋해도 운영 중인 사이트와 API는 자동으로 갱신되지 않습니다. [배포 구성과 환경 변수](deploy/README.md)를 참고하세요.
+
 ## Windows에서 시작하기
 
 Docker Desktop을 Linux 컨테이너 모드로 실행합니다. WSL2, Node.js 22.12 이상(또는 24 LTS), npm, Python 3.12, PowerShell이 필요합니다. Supabase CLI는 프로젝트 의존성으로 설치됩니다. Docker 이미지와 볼륨을 위한 여유 공간을 확보하세요. 아래 명령은 압축 해제한 church-dx 루트에서 실행합니다.
@@ -60,6 +71,18 @@ npm --prefix apps/web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 4. 문서 등록에서 UTF-8 TXT 또는 텍스트 PDF를 올리고 본문을 검수합니다. 검수 중 상태는 담당자와 관리자가 문서함의 **검수·보관 포함**으로 찾습니다. 수정·검수에서 게시한 후 일반 검색에 표시됩니다. 원본은 보존되고 새 본문으로 재색인됩니다.
 5. 관리자가 사용자별 승인, 비활성화, 부서별 역할을 변경합니다. 문서별 권한은 관리자 → 문서 권한 관리 → 해당 문서 → 수정·검수 → 공개 범위와 추가 열람 사용자 지정에서 설정합니다. 지정 사용자는 부서 범위를 넓힐 수 있습니다. 관리자만 보려면 지정 사용자로 설정하고 추가 열람 목록을 비웁니다.
 
+## 앱으로 설치하기
+
+로그인 화면이나 로그인 후 상단에서 **앱 설치**를 선택합니다. 기기의 설치 창이 뜨면 설치를 확인합니다. 버튼을 눌렀을 때 안내가 표시되면 아래 기기별 메뉴를 사용하세요.
+
+- [컴퓨터 Chrome](https://support.google.com/chrome/answer/9658361?hl=ko&co=GENIE.Platform%3DDesktop)에서는 주소창의 설치 아이콘이나 ⋮ → 전송, 저장 및 공유 → 페이지를 앱으로 설치를 선택합니다.
+- [Android Chrome](https://support.google.com/chrome/answer/9658361?hl=ko&co=GENIE.Platform%3DAndroid)에서는 ⋮ → 홈 화면에 추가 또는 설치 및 바로가기 만들기 → 설치를 선택합니다.
+- [iPhone Safari](https://support.apple.com/ko-kr/guide/iphone/iphea86e5236/ios)에서는 공유 → 홈 화면에 추가를 선택합니다. 웹 앱으로 열기가 표시되면 켜고 추가합니다.
+
+앱 아이콘은 독립 창으로 `/dashboard`를 엽니다. 로그인하지 않았으면 로그인 화면이 먼저 열립니다. 앱은 연결된 상태에서 사용하며, 서비스 워커는 연결 실패 시 안내 화면만 제공합니다. 문서, 원본, 대화, 인증 API 응답은 Cache Storage에 저장하지 않습니다. 공용 기기에서는 사용 후 로그아웃하고 내려받은 파일을 정리하세요.
+
+로컬 주소 `127.0.0.1`은 서버를 실행한 PC에서만 사용할 수 있습니다. 앱을 설치해도 웹·API·Supabase 서버는 계속 필요합니다. 휴대폰에서 사용하려면 휴대폰에서 접속 가능한 HTTPS 주소에 웹을 배포하고, 같은 사이트의 API 프록시와 Supabase 인증 주소를 설정해야 합니다. 배포 시 앱 경로의 새로고침은 `index.html`로 연결하고 `/sw.js`, `/manifest.webmanifest`, 아이콘과 `/api`는 이 규칙에서 제외합니다.
+
 ## 구성과 환경 변수
 
 | 위치 | 담당 기능 |
@@ -100,9 +123,11 @@ PowerShell 5에서 SQL 한글이 깨지면 먼저 `$OutputEncoding = [System.Tex
 .\.venv\Scripts\python.exe scripts/browser_check.py
 ```
 
-browser-results에 화면이 저장됩니다. 개발용 가상 자료만 촬영합니다. 빌드는 npm lock 파일과 requirements.txt를 사용합니다. 테스트 범위 및 실행 환경의 차이는 docs/verification.md를 참조하세요.
+browser-results에 화면이 저장됩니다. 개발용 가상 자료만 촬영합니다. 1440×900, 768×1024, 360×800에서 설치 조건, 시작 경로, 아이콘, 로그인·계정 전환, 원본 다운로드, 연결 실패와 복귀를 검사합니다. 실제 기기 설치는 수행하지 않습니다. 빌드는 npm lock 파일과 requirements.txt를 사용합니다. 테스트 범위 및 실행 환경의 차이는 docs/verification.md를 참조하세요.
 
 ## 실제 Supabase와 OpenAI 연결
+
+교수 시연용으로 React와 FastAPI를 한 주소에서 제공하는 Docker 빌드와 Render 설정은 [시연용 배포 안내](deploy/README.md)를 참조하세요. 이 구성은 실행할 때 Supabase 주소와 공개 키를 웹에 전달합니다. 로컬 `.env`는 이미지에 포함되지 않습니다.
 
 교회가 소유한 **빈 개발 프로젝트**부터 사용합니다. Auth, Storage와 storage.allow_only_operation을 지원하는 버전을 확인하세요. 대상 ref와 백업을 확인한 뒤 CLI에서 `npx supabase login`, `npx supabase link --project-ref 대상REF`, `npx supabase db push --dry-run`으로 변경을 검토합니다. 담당자 승인 후에만 `npx supabase db push`를 실행합니다. 운영과 개발의 키 및 계정을 분리합니다. .env를 바꾸고 웹을 다시 빌드합니다. 원격에는 seed.py와 로컬 테스트를 사용하지 않습니다. 첫 관리자 등록은 docs/handover.md를 따릅니다.
 
@@ -112,6 +137,6 @@ browser-results에 화면이 저장됩니다. 개발용 가상 자료만 촬영�
 
 - 데모 전용 로컬 인스턴스를 폐기할 때 백업과 프로젝트 이름을 확인하고 서버를 종료합니다. **다른 자료가 없는 전용 인스턴스에서만** `npx supabase stop --no-backup`으로 해당 로컬 데이터를 폐기합니다. .env도 안전하게 폐기하고 다음 설치에서 새로 생성합니다. 실제 자료와 섞인 프로젝트는 일괄 폐기하지 말고 별도 복구본에서 검토합니다.
 - 인수인계 순서는 교회 조직 계정 생성, 비밀 교체, 권한표 승인, 백업 복구 연습, 테스트, 운영 승인, 개발자 계정 회수입니다. 세부 절차는 docs/handover.md에 있습니다.
-- 1차 범위는 사용자당 한 교회, 여러 부서입니다. HWP 파싱, OCR, Drive·SharePoint 동기화, NAS·S3 운영, 네이티브 앱, 고급 통계는 포함되지 않습니다. PWA manifest만 사용하며 인증 자료를 오프라인 저장하지 않습니다.
+- 1차 범위는 사용자당 한 교회, 여러 부서입니다. HWP 파싱, OCR, Drive·SharePoint 동기화, NAS·S3 운영, 네이티브 앱, 고급 통계는 포함되지 않습니다. 설치형 웹앱(PWA)을 지원하며 문서와 대화 열람에는 서버 연결이 필요합니다.
 - 최대 파일 10MiB, 암호 없는 PDF 100쪽, 추출 화면 20만 자, 저장 500문단입니다. 검색은 부분 일치와 규칙 기반이며 질문당 검색어 5개, 검색어별 후보 100건, 최종 근거 최대 10건입니다. 회계 비교는 같은 부서·행사 키와 두 문단의 명시적 금액이 필요합니다. 정밀 회계 감사 도구가 아닙니다.
 - 운영 전 별도 보안 검토가 필요합니다. 외부 AI, 실사용 개인정보, 운영 프로젝트, 백업 복원과 실제 휴대기기 배포는 이 시연의 검증 대상에서 제외했습니다.

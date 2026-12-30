@@ -15,6 +15,11 @@ import { Context, useData } from "./hooks/data";
 import { Status } from "./features/common";
 import type { Me } from "./types";
 
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" })
+    .catch(() => console.warn("오프라인 안내를 등록하지 못했습니다."));
+}
+
 function Protected() {
   const { value: me, error, reload } = useData<Me>("/me");
   if (error)

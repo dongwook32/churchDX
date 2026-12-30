@@ -951,3 +951,86 @@ article small.flex {
 article {
   scroll-margin-top: 12px;
 }
+
+.login .install-app {
+  margin-top: 12px;
+  width: 100%;
+  background: #fff;
+  border: 1px solid #a9d3cd;
+}
+.login .install-app:hover {
+  background: #effaf7;
+}
+.install-app {
+  color: #07675d;
+  white-space: nowrap;
+  font-size: 15px;
+}
+.install-guide {
+  width: min(410px, 92vw);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 26px;
+  border-radius: 20px;
+  background: white;
+  color: #17384d;
+  text-align: left;
+}
+.install-guide::backdrop {
+  background: #112e43a6;
+}
+.install-guide h2 {
+  margin-top: 16px;
+}
+.install-guide h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #07675d;
+  margin-top: 20px;
+  font-size: 16px;
+}
+.install-guide p {
+  margin-top: 6px;
+  color: #496073;
+  font-size: 15px;
+  line-height: 1.6;
+}
+header .church-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+header strong {
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  header .install-app {
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 14px;
+  }
+  header:has(.install-app) .church-name,
+  header:has(.install-app) .church-name + svg {
+    display: none;
+  }
+  header .mobile {
+    min-width: 44px;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+    margin-left: -10px;
+  }
+}
+@media (display-mode: standalone) {
+  .install-app {
+    display: none;
+  }
+  .chat-bottom {
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+  aside {
+    padding-bottom: calc(21px + env(safe-area-inset-bottom));
+  }
+}

@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { auth } from "../services/api";
-import { Button } from "../components/ui/button";
+import { InstallApp } from "../features/InstallApp";
 import { label } from "../lib/labels";
 import { useMe } from "../hooks/data";
 
@@ -119,13 +119,14 @@ export function Shell() {
           >
             {compact ? <PanelLeftOpen /> : <PanelLeftClose />}
           </button>
-          <span>{me.church.name}</span>
+          <span className="church-name">{me.church.name}</span>
           <ChevronRight size={15} />
           <strong>{current}</strong>
           <span className="mode ml-auto">
             {me.mode === "demo" ? "DEMO MODE" : "LIVE 가능"}
           </span>
           <small className="desktop">가상 시연 자료</small>
+          <InstallApp />
         </header>
         <main key={pathname}>
           <Outlet />

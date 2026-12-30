@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: church-dx-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: ./deploy/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: APP_ENV
+        value: production
+      - key: AI_MODE
+        value: demo
+      - key: ALLOW_EXTERNAL_AI
+        value: "false"
