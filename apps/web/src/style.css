@@ -1034,3 +1034,80 @@ header strong {
     padding-bottom: calc(21px + env(safe-area-inset-bottom));
   }
 }
+
+/* Keep wide tables and page zoom inside the document, even on a phone. */
+.editor { grid-template-columns: minmax(0, 1fr); }
+.review-text, .paper-view {
+  min-width: 0;
+  border: 1px solid #d9e4e7;
+  border-radius: 12px;
+  background: white;
+}
+.review-text { padding: 16px; }
+.review-text summary { color: #12635e; font-weight: 650; }
+.review-text label, .review-text small { display: grid; gap: 6px; margin-top: 14px; }
+.paper-view { overflow: hidden; }
+.paper-bar, .paper-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  color: #244352;
+}
+.paper-bar { justify-content: space-between; }
+.paper-tabs { padding-top: 0; }
+.paper-tabs button {
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.paper-tabs [aria-pressed=true] { background: #daf3ed; color: #085a51; }
+.paper-view > small { display: block; padding: 12px 16px; line-height: 1.6; }
+.paper-desk {
+  padding: clamp(9px, 2vw, 24px);
+  max-height: 65vh;
+  overflow: auto;
+  background: #ecf1f3;
+  border-block: 1px solid #d9e4e7;
+}
+.paper-sheet, .paper-image {
+  background: white;
+  box-shadow: 0 2px 6px #1e39471c;
+  border: 1px solid #dae3e6;
+  width: 100%;
+}
+.paper-sheet {
+  width: fit-content;
+  min-width: 100%;
+  min-height: 12em;
+  padding: clamp(14px, 3vw, 44px);
+  color: #172f3e;
+  font-size: .95em;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.paper-sheet p:first-child::first-line { font-weight: 700; font-size: 1.16em; }
+.paper-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-block: 1em;
+  line-height: 1.55;
+}
+.paper-sheet td {
+  padding: .68em .85em;
+  border: 1px solid #9cb5bf;
+  min-width: 5.5em;
+  max-width: 30em;
+  vertical-align: middle;
+}
+.paper-sheet tr:nth-child(even) { background: #f7fafb; }
+.paper-sheet tr:first-child, .paper-sheet tr:only-child td:first-child {
+  color: #104c48;
+  background: #e2f2f0;
+  font-weight: 650;
+  text-align: center;
+}
+.paper-sheet tr:only-child td:not(:first-child) { background: white; font-weight: 400; color: #172f3e; }

@@ -1,13 +1,15 @@
 """Format validation and text extraction. No external converters or network calls."""
 
 import re
+from base64 import b64encode
+from struct import unpack_from
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from defusedxml import ElementTree as xml
 from striprtf.striprtf import rtf_to_text
 
-from .legacy import hwp_lines, word_text, xls_lines
+from .legacy import hwp_lines, open_ole, word_text, xls_lines
 from .word import DOCX, extract_word, read_part
 
 MIME = {
@@ -65,12 +67,88 @@ def workbook_lines(raw):
         book.close()
 
 
+def hangul_blocks(events):
+    line, cells = [], []
+    depth = row = 0
+    cell = None
+    for event, node in events:
+        tag = node.tag.rsplit("}", 1)[-1]
+        if event == "start":
+            if tag == "tbl":
+                depth += 1
+                if depth == 1:
+                    if line:
+                        yield "".join(line)
+                        line.clear()
+                    row = 0
+            elif depth == 1 and tag == "tc":
+                cell = [row, len(cells), 1, 1, []]
+            continue
+        if tag == "t":
+            line.append(node.text or "")
+        elif tag in ("tab", "lineBreak"):
+            line.append("\t" if tag == "tab" else "\n")
+        elif tag == "p":
+            if cell is None:
+                yield "".join(line)
+            else:
+                cell[4].append("".join(line))
+            line.clear()
+        elif depth == 1 and cell is not None:
+            if tag == "cellAddr":
+                cell[0] = int(node.get("rowAddr", row))
+                cell[1] = int(node.get("colAddr", cell[1]))
+            elif tag == "cellSpan":
+                cell[2] = int(node.get("colSpan", "1"))
+                cell[3] = int(node.get("rowSpan", "1"))
+            elif tag == "tc":
+                cells.append(cell)
+                cell = None
+                if len(cells) > 20000:
+                    raise ValueError("too many cells")
+        if tag == "tr" and depth == 1:
+            row += 1
+        if tag == "tbl":
+            depth -= 1
+            if depth == 0 and cells:
+                yield cells
+                cells = []
+        node.clear()
+    if line:
+        yield "".join(line)
+
+
+def hangul_image(raw, ext):
+    # The optional first-page PNG is independent of the searchable text.
+    # Never return arbitrary package entries, XML or external links.
+    limit = 2 * 1024**2
+    try:
+        if ext == "hwpx":
+            with ZipFile(BytesIO(raw)) as package:
+                data = read_part(package, "Preview/PrvImage.png", limit)
+        else:
+            with open_ole(raw) as package:
+                if package.get_size("PrvImage") > limit:
+                    return None
+                data = package.openstream("PrvImage").read(limit)
+        if data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"):
+            width, height = unpack_from(">II", data, 16)
+            if 0 < width <= 4096 and 0 < height <= 4096 and width * height <= 8000000:
+                return b64encode(data).decode("ascii")
+    except Exception:
+        # Missing or unreadable thumbnail must not prevent a valid upload.
+        return None
+
+
 def xml_lines(package, path, ext):
     data = read_part(package, path, 12 * 1024**2)
     events = xml.iterparse(BytesIO(data), events=("start", "end"), forbid_dtd=True)
     _, root = next(events)
     if ext == "hwpx" and not root.tag.endswith("}sec"):
         raise ValueError("invalid Hangul section")
+    if ext == "hwpx":
+        yield from hangul_blocks(events)
+        return
     if ext == "pptx" and not root.tag.endswith("}sld"):
         raise ValueError("invalid slide")
     if ext == "pptx" and root.get("show") == "0":
@@ -139,7 +217,18 @@ def package_lines(raw, ext):
             yield from xml_lines(package, path, ext)
 
 
-def extract_text(raw, ext):
+def table_rows(cells):
+    rows = {}
+    for row, col, width, height, lines in sorted(cells, key=lambda cell: cell[:2]):
+        rows.setdefault(row, []).append({
+            "text": "\n".join(lines).strip(),
+            "cols": max(1, min(128, width)),
+            "rows": max(1, min(512, height)),
+        })
+    return list(rows.values())
+
+
+def extract_text(raw, ext, layout=None):
     if ext == "docx":
         return extract_word(raw)
     if ext == "doc":
@@ -158,10 +247,19 @@ def extract_text(raw, ext):
         lines = package_lines(raw, ext)
     out = []
     length = 0
-    for line in lines:
+    for block in lines:
+        if isinstance(block, list):
+            rows = table_rows(block)
+            if layout is not None:
+                layout.append(rows)
+            line = "\n".join("\t".join(c["text"].replace("\n", " ") for c in row) for row in rows)
+        else:
+            line = block.strip(" \r\n")
+            if layout is not None and line.strip():
+                layout.append(line)
         if line.strip():
-            length += len(line.strip()) + 1
+            length += len(line) + 1
             if length > LIMIT + 1:
                 raise OverflowError()
-            out.append(line.strip())
+            out.append(line)
     return "\n".join(out)

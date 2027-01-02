@@ -1,7 +1,7 @@
 // The build prepends a map of static public assets. Only configured servers can receive tokens.
 const pages = /^\/(?:index\.html|dashboard|login|chat|admin|settings|documents(?:\/(?:upload|[\da-f-]{36}))?)?\/?$/i;
 const routes = {
-  GET: /^\/api\/(?:me|overview|documents(?:\/[\da-f-]{36}(?:\/download)?)?|chat\/sessions(?:\/[\da-f-]{36})?|admin\/(?:stats|users))$/,
+  GET: /^\/api\/(?:me|overview|documents(?:\/[\da-f-]{36}(?:\/(?:download|preview))?)?|chat\/sessions(?:\/[\da-f-]{36})?|admin\/(?:stats|users))$/,
   POST: /^\/api\/(?:chat|search|documents(?:\/extract)?|admin\/(?:departments|documents\/[\da-f-]{36}\/index))$/,
   PATCH: /^\/api\/(?:documents|admin\/users)\/[\da-f-]{36}$/,
 };

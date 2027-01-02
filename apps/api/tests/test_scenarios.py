@@ -472,6 +472,11 @@ def test_admin_review_and_publish(people, text_pdf, extension):
     assert extracted.status_code == 200, extracted.text
     # Match the editor: skip empty pages, retaining the original page numbers.
     pages = extracted.json()
+    if extension == "hwpx":
+        visual = admin.post("/api/documents/extract?visual=true", files=files).json()
+        assert visual["pages"] == pages
+        assert visual["blocks"][1][0][0]["cols"] == 2
+        assert "말씀\t오전 11시" in pages[0]["content"]
     if extension == "docx":
         assert len(pages) == 1 and pages[0]["page_number"] is None
     parts = [p for p in pages if p["content"].strip()]
@@ -513,6 +518,9 @@ def test_admin_review_and_publish(people, text_pdf, extension):
         assert [d["id"] for d in review.json()["items"]] == [doc]
         assert not find(admin, term) and not find(member, term)
         assert member.get(path + "/download").status_code == 404
+        assert member.get(path + "/preview").status_code == 404
+        if extension == "hwpx":
+            assert admin.get(path + "/preview").json()["blocks"] == visual["blocks"]
         published = admin.patch(
             path, json={"status": "published", "visibility": "church", "readers": []}
         )
@@ -536,3 +544,29 @@ def test_admin_review_and_publish(people, text_pdf, extension):
             [f"{me['church']['id']}/{me['id']}/{doc}"]
         )
         sb.table("documents").delete().eq("id", doc).execute()
+
+
+def test_hangul_table_and_thumbnail():
+    from base64 import b64decode
+    from struct import pack
+    from zipfile import ZipFile
+    from app.documents.legacy import hwp_blocks
+    from app.documents.formats import hangul_image, table_rows
+
+    def record(tag, level, data):
+        return pack("<I", tag | level << 10 | len(data) << 20) + data
+
+    section = record(77, 2, bytes(20))
+    for i, value in enumerate(["부서", "청년부"]):
+        section += record(72, 2, bytes(6) + pack("<4H", i, 0, 1, 1))
+        section += record(67, 4, value.encode("utf-16le"))
+    section += record(67, 1, "안내".encode("utf-16le"))
+    table, text = hwp_blocks(section)
+    assert text == "안내"
+    assert [c["text"] for c in table_rows(table)[0]] == ["부서", "청년부"]
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    for data, expected in [(b"<svg/>", None), (b64decode(png), png)]:
+        buf = BytesIO()
+        with ZipFile(buf, "w") as z:
+            z.writestr("Preview/PrvImage.png", data)
+        assert hangul_image(buf.getvalue(), "hwpx") == expected

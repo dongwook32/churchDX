@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pypdf import PdfReader
 
 from app.auth.session import User
-from app.documents.formats import LIMIT, MIME, extract_text
+from app.documents.formats import LIMIT, MIME, extract_text, hangul_image
 from app.storage import originals
 
 router = APIRouter(prefix="/api")
@@ -101,7 +101,7 @@ def check_editor(user, dep=None):
         raise HTTPException(403, "담당 부서만 등록하거나 수정할 수 있습니다.")
 
 
-def extract(file):
+def extract(file, layout=None):
     raw = file.file.read(10485761)
     if not raw or len(raw) > 10485760:
         raise HTTPException(413, "비어 있지 않은 10MB 이하 파일을 선택하세요.")
@@ -126,7 +126,7 @@ def extract(file):
                     raise OverflowError()
                 pages.append(dict(content=content.replace("\0", ""), page_number=number))
         else:
-            content = extract_text(raw, ext)
+            content = extract_text(raw, ext, layout if ext in ("hwp", "hwpx") else None)
             if len(content) > LIMIT:
                 raise OverflowError()
             pages = [dict(content=content.replace("\0", ""), page_number=None)]
@@ -159,9 +159,30 @@ def split(pages):
 
 
 @router.post("/documents/extract")
-def inspect(user: User, file: UploadFile):
+def inspect(user: User, file: UploadFile, visual: bool = False):
     check_editor(user)
-    return extract(file)[2]
+    if not visual:
+        return extract(file)[2]
+    blocks = []
+    raw, mime, pages = extract(file, blocks)
+    ext = next((e for e in ("hwp", "hwpx") if MIME[e] == mime), None)
+    return dict(pages=pages, blocks=blocks, png=hangul_image(raw, ext) if ext else None)
+
+
+@router.get("/documents/{doc}/preview")
+def preview(user: User, doc: UUID):
+    row = user.one("documents", id=doc)
+    ext = next((e for e in ("hwp", "hwpx") if MIME[e] == row["mime_type"]), None)
+    if not ext:
+        raise HTTPException(422, "한글 문서만 지원합니다.")
+    raw = originals.download(user, row["storage_path"])
+    user.audit("view", str(doc))
+    blocks = []
+    try:
+        extract_text(raw, ext, blocks)
+    except Exception:
+        raise HTTPException(422, "원본 미리보기를 만들 수 없습니다.")
+    return dict(blocks=blocks, png=hangul_image(raw, ext))
 
 
 def save(user, doc, meta, parts, readers):

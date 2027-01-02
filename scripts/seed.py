@@ -1,5 +1,6 @@
 """Idempotent provisioning for an isolated local CLI project only."""
 
+import argparse
 import os
 import sys
 from pathlib import Path
@@ -19,6 +20,9 @@ def key(label):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--full", action="store_true", help="격리된 회귀 테스트용 자료 41건 생성")
+    args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     url = os.environ["SUPABASE_URL"]
     if (
@@ -80,7 +84,11 @@ def main():
             )
     bucket = sb.storage.from_("church-originals")
     docs = catalog()
+    # Preserve the original numbering so compact and full seeds share IDs.
+    selected = {12, 13, 26, 27, 31, 40}  # 주보, 설교, 계획·결산, 봉사, 다른 교회
     for i, row in enumerate(docs):
+        if not args.full and i not in selected:
+            continue
         c = churches[row.pop("church")]
         doc = key(f"document{i}")
         uploader = admin if c == churches[0] else other
@@ -113,7 +121,7 @@ def main():
             ),
             "document_id,chunk_index",
         )
-    print(f"{len(USERS)}개 계정, {len(docs)}개 문서와 원본 준비 완료")
+    print(f"{len(USERS)}개 계정, {len(docs) if args.full else len(selected)}개 문서와 원본 준비 완료")
 
 
 if __name__ == "__main__":

@@ -74,6 +74,44 @@ def paragraph(data):
     return out.decode("utf-16le").strip()
 
 
+def hwp_blocks(data):
+    # A TABLE record is followed by sibling LIST_HEADER records for the cells.
+    # Paragraphs beneath a cell (including nested tables) belong to that cell.
+    pos = 0
+    table_level = None
+    cells = []
+    while pos < len(data):
+        record = unpack_from("<I", data, pos)[0]
+        tag, level, size = record & 1023, (record >> 10) & 1023, record >> 20
+        pos += 4
+        if size == 0xFFF:
+            size = unpack_from("<I", data, pos)[0]
+            pos += 4
+        if pos + size > len(data):
+            raise ValueError("truncated HWP record")
+        if table_level is not None and (level < table_level or (level == table_level and tag != 72)):
+            if cells:
+                yield cells
+            cells = []
+            table_level = None
+        if tag == 77 and table_level is None:
+            table_level = level
+        elif tag == 72 and table_level == level and size >= 14:
+            col, row, width, height = unpack_from("<4H", data, pos + 6)
+            cells.append((row, col, width, height, []))
+            if len(cells) > 20000:
+                raise ValueError("too many cells")
+        elif tag == 67:
+            text = paragraph(data[pos:pos + size])
+            if cells:
+                cells[-1][-1].append(text)
+            else:
+                yield text
+        pos += size
+    if cells:
+        yield cells
+
+
 def hwp_lines(raw):
     with open_ole(raw) as package:
         header = package.openstream("FileHeader").read()
@@ -97,19 +135,7 @@ def hwp_lines(raw):
             remaining -= len(data)
             if remaining < 0:
                 raise ValueError("oversized HWP body")
-            pos = 0
-            while pos < len(data):
-                record = unpack_from("<I", data, pos)[0]
-                size = record >> 20
-                pos += 4
-                if size == 0xFFF:
-                    size = unpack_from("<I", data, pos)[0]
-                    pos += 4
-                if pos + size > len(data):
-                    raise ValueError("truncated HWP record")
-                if record & 0x3FF == 67:
-                    yield paragraph(data[pos:pos + size])
-                pos += size
+            yield from hwp_blocks(data)
 
 
 def xls_lines(raw):

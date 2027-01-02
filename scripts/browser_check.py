@@ -1,6 +1,9 @@
 """Run against local web+API processes. Requires Playwright and Chromium."""
 
 import json
+from base64 import b64decode
+from io import BytesIO
+from zipfile import ZipFile
 import os
 import sys
 from pathlib import Path
@@ -185,14 +188,38 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
                 assert "." + ext in allowed
             for ext in ("hwp", "hwpx", "doc", "xlsx", "pptx", "csv"):
                 data, expected = sample(ext)
-                with page.expect_response(lambda r: r.url.endswith("/api/documents/extract")) as result:
+                with page.expect_response(lambda r: r.url.split("?")[0].endswith("/api/documents/extract")) as result:
                     picker.set_input_files({"name": "가상 자료." + ext, "mimeType": MIME[ext], "buffer": data})
                 assert result.value.status == 200, (ext, result.value.status)
-                page.locator("textarea").wait_for()
+                page.locator("textarea").wait_for(state="attached")
                 page.locator('input[type=file]:enabled').wait_for(state="attached")
                 assert expected in page.locator("textarea").input_value()
+                if ext == "hwpx":
+                    assert page.locator(".paper-sheet td").first.get_attribute("colspan") == "2"
+                    page.get_by_text("오전 11시", exact=True).wait_for()
+                    page.get_by_role("button", name="확대", exact=True).click()
+                    page.get_by_text("125%", exact=True).wait_for()
+                    capture("hangul")
+
+            # A file with an embedded first page should also offer its full table.
+            buf = BytesIO(sample("hwpx")[0])
+            with ZipFile(buf, "a") as package:
+                package.writestr("Preview/PrvImage.png", b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                ))
+            picker.set_input_files({"name": "그림.hwpx", "mimeType": MIME["hwpx"], "buffer": buf.getvalue()})
+            page.locator(".paper-image").wait_for()
+            assert page.locator(".paper-image").evaluate("img => img.decode().then(() => img.naturalWidth)") == 1
+            page.get_by_role("button", name="전체 문서", exact=True).click()
+            page.locator(".paper-sheet td").filter(has_text="오전 11시").wait_for()
+            page.get_by_role("button", name="검수 본문", exact=True).click()
+            page.get_by_text("검색용 본문 검수·수정").click()
+            page.locator("textarea").fill("검수 완료")
+            page.locator(".paper-sheet").filter(has_text="검수 완료").wait_for()
             picker.set_input_files({"name": "가상 회의록.docx", "mimeType": DOCX_MIME, "buffer": raw})
             page.get_by_text("가상 회의록.docx", exact=True).wait_for()
+            page.locator(".paper-sheet td").filter(has_text="교육관").wait_for()
+            page.get_by_text("검색용 본문 검수·수정").click()
             reviewed = page.locator("textarea").input_value()
             assert term in reviewed and "장소\t교육관" in reviewed
             assert page.locator('select[name=document_type_id] option:checked').inner_text() == "회의록"
@@ -220,7 +247,8 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
                 session = chat.value.json()["session_id"]
                 page.locator(".evidence p").filter(has_text=term).wait_for()
                 page.get_by_text("원본 열람", exact=True).click()
-                assert page.locator("pre").text_content() == reviewed
+                page.locator(".paper-sheet td").filter(has_text="교육관").wait_for()
+                assert term in page.locator(".paper-sheet").inner_text()
                 with page.expect_download() as original:
                     page.get_by_role("button", name="다운로드", exact=True).click()
                 assert original.value.path().read_bytes() == raw
@@ -234,6 +262,13 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
                 row = sb.table("documents").select("storage_path").eq("id", doc).single().execute().data
                 sb.storage.from_("church-originals").remove([row["storage_path"]])
                 sb.table("documents").delete().eq("id", doc).execute()
+        if width < 1440:
+            data, _ = sample("hwpx")
+            picker.set_input_files({"name": "예배 순서.hwpx", "mimeType": MIME["hwpx"], "buffer": data})
+            page.locator(".paper-sheet td").filter(has_text="오전 11시").wait_for()
+            page.get_by_role("button", name="확대", exact=True).click()
+            page.locator(".paper-view").scroll_into_view_if_needed()
+            capture("hangul")
         assert not errors, errors
         print(width, "OK", flush=True)
         context.close()

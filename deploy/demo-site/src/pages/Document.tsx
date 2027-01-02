@@ -8,6 +8,7 @@ import {
 import { UploadCloud, ArrowLeft, Download, Eye, SquarePen } from "lucide-react";
 import { useData, useMe } from "../hooks/data";
 import { Button } from "../components/ui/button";
+import { Paper, type Visual } from "../features/Paper";
 import { Options, Status } from "../features/common";
 import { api, original } from "../services/api";
 import { label, day } from "../lib/labels";
@@ -58,33 +59,18 @@ export function Document() {
   const { value: d, error, reload } = useData<Doc>("/documents/" + id);
   const [preview, open] = useState(params.has("preview")),
     [edit, toggle] = useState(false);
-  const [url, setURL] = useState(""),
-    [text, setText] = useState(""),
+  const [text, setText] = useState<string>(),
     [issue, fail] = useState("");
   useEffect(() => {
-    if (!d || !preview) return;
+    if (!d || !preview || d.mime_type !== "text/plain") return;
     fail("");
-    if (d.mime_type !== "application/pdf" && d.mime_type !== "text/plain") return;
-    let link = "",
-      active = true;
-    original(d.id)
-      .then(async (blob) => {
-        const content = d.mime_type === "text/plain" ? await readText(blob) : "";
-        if (active) {
-          setText(content);
-          link = URL.createObjectURL(blob);
-          setURL(link);
-        }
-      })
-      .catch((e) => {
-        if (active) fail(e.message);
-      });
-    return () => {
-      active = false;
-      if (link) URL.revokeObjectURL(link);
-      setURL("");
-      setText("");
-    };
+    let active = true;
+    original(d.id).then(readText).then((content) => {
+      if (active) setText(content);
+    }).catch((e) => {
+      if (active) fail(e.message);
+    });
+    return () => { active = false; setText(undefined); };
   }, [d, preview]);
   if (!d)
     return (
@@ -102,7 +88,7 @@ export function Document() {
         }}
       />
     );
-  const showReviewed = !["application/pdf", "text/plain"].includes(d.mime_type);
+  const plain = d.mime_type === "text/plain";
   const editable =
     me.role === "admin" ||
     (me.teams[d.department_id] === "staff" && d.visibility !== "restricted");
@@ -151,10 +137,10 @@ export function Document() {
         </div>
         <div className="flex flex-wrap gap-3 items-center">
           <strong className="mr-auto">{d.file_name}</strong>
-          <Button variant="outline" onClick={() => open(!preview)}>
+          {plain && <Button variant="outline" onClick={() => open(!preview)}>
             <Eye size={18} />
-            {preview ? "미리보기 닫기" : showReviewed ? "검수 본문 미리보기" : "원본 미리보기"}
-          </Button>
+            {preview ? "검수 본문 보기" : "원본 미리보기"}
+          </Button>}
           <Button
             onClick={async () => {
               try {
@@ -196,40 +182,12 @@ export function Document() {
             </Button>
           )}
         {issue && <p role="alert">{issue}</p>}
-        {preview && showReviewed && (
-          <div className="mt-5">
-            <h2>검수 본문 미리보기</h2>
-            <small>검수한 텍스트를 표시합니다. 서식과 이미지는 원본을 다운로드해 확인하세요.</small>
-            <pre className="raw">{d.parts.map((p) => p.content).join("")}</pre>
-          </div>
-        )}
-        {preview && (d.mime_type === "text/plain" || d.mime_type === "application/pdf") &&
-          !issue &&
-          (url ? (
-            d.mime_type === "text/plain" ? (
-              <pre className="raw">{text}</pre>
-            ) : (
-              <iframe
-                className="w-full h-[60vh] mt-5"
-                title="원본 PDF"
-                src={url}
-              />
-            )
-          ) : (
-            <Status />
-          ))}
+        <div className="mt-5">
+          {plain && preview && !issue
+            ? text === undefined ? <Status /> : <pre className="raw">{text}</pre>
+            : <Paper key={d.id} id={d.id} fileName={d.file_name} pages={d.parts} />}
+        </div>
       </section>
-      {(!preview || !showReviewed) && (
-        <section className="panel">
-          <h2>추출 본문</h2>
-          {d.parts.map((p, i) => (
-            <div className="mt-5 leading-8 whitespace-pre-wrap" key={i}>
-              {p.page_number && <small>{p.page_number}쪽</small>}
-              {p.content}
-            </div>
-          ))}
-        </section>
-      )}
       {d.keywords.length > 0 && (
         <div className="flex gap-3 mt-6 flex-wrap text-teal-700">
           {d.keywords.map((k, i) => (
@@ -257,6 +215,9 @@ export function Editor({
   const [file, pick] = useState<File>(),
     [title, name] = useState(doc?.title || ""),
     [pages, parts] = useState<Part[]>(doc?.parts || []);
+  const [visual, setVisual] = useState<Visual>();
+  const [manual, setManual] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [kind, setKind] = useState(doc?.document_type_id || "");
   const [suggested, setSuggested] = useState(false);
   const [busy, wait] = useState(false),
@@ -282,9 +243,16 @@ export function Editor({
       const form = new FormData();
       // Extraction only needs the format. Send the original name once at registration.
       form.append("file", f, "document." + extension);
-      const data = await api<Part[]>("/documents/extract", "POST", form);
+      const hangul = extension === "hwp" || extension === "hwpx";
+      const result = await api<Part[] | (Visual & { pages: Part[] })>(
+        "/documents/extract" + (hangul ? "?visual=true" : ""), "POST", form,
+      );
+      const data = Array.isArray(result) ? result : result.pages;
       if (!data.length) return fileError("페이지가 없는 파일입니다. 원본을 확인해 주세요.");
       if (overTextLimit(data.map((p) => p.content))) return fileError(tooLong);
+      setVisual(Array.isArray(result) ? undefined : result);
+      setManual(!data.some(p => p.content.trim()));
+      setRevision(v => v + 1);
       pick(f);
       name(f.name.replace(/\.[^.]+$/, "").slice(0, 160));
       parts(data);
@@ -414,6 +382,10 @@ export function Editor({
             </p>
           </div>
         )}
+        {pages.length > 0 && (
+          <Paper key={revision} pages={pages} file={file} fileName={file?.name || doc?.file_name || ""}
+            id={doc?.id} visual={visual} />
+        )}
         <label>
           문서 제목
           <input
@@ -521,8 +493,8 @@ export function Editor({
           외부 AI에 이 문서 전송 허용
         </label>
         {pages.length > 0 && (
-          <>
-            <h3>본문 검수</h3>
+          <details className="review-text" key={"review-" + revision} open={manual}>
+            <summary>검색용 본문 검수·수정</summary>
             <small>
               추출된 텍스트를 확인하고 빠진 내용은 직접 입력하세요.{" "}
               본문 수정은 보관된 원본 파일에
@@ -544,7 +516,7 @@ export function Editor({
                 />
               </label>
             ))}
-          </>
+          </details>
         )}
         <label>
           처리 상태

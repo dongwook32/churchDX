@@ -60,7 +60,11 @@ def sample(ext):
                 z.writestr("mimetype", MIME[ext])
                 z.writestr("Contents/section0.xml", f"""<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"
                      xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
-                     <hp:p><hp:run><hp:t>{TEXT}</hp:t></hp:run></hp:p></hs:sec>""")
+                     <hp:p><hp:run><hp:t>{TEXT}</hp:t></hp:run></hp:p>
+                     <hp:p><hp:run><hp:tbl>
+                       <hp:tr><hp:tc><hp:p><hp:t>예배 순서</hp:t></hp:p><hp:cellSpan colSpan="2" rowSpan="1"/></hp:tc></hp:tr>
+                       <hp:tr><hp:tc><hp:p><hp:t>말씀</hp:t></hp:p></hp:tc><hp:tc><hp:p><hp:t>오전 11시</hp:t></hp:p></hp:tc></hp:tr>
+                     </hp:tbl></hp:run></hp:p></hs:sec>""")
             elif ext == "pptx":
                 z.writestr("[Content_Types].xml", f'<Types><Override ContentType="{MIME[ext]}.main+xml"/></Types>')
                 z.writestr("ppt/slides/slide1.xml", f'<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><a:p><a:r><a:t>{TEXT}</a:t></a:r></a:p></p:sld>')
