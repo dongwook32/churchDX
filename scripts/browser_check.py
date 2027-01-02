@@ -2,13 +2,19 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from dotenv import dotenv_values
 from playwright.sync_api import sync_playwright
+from supabase import create_client
 
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+from fixtures.word import DOCX_MIME, make_docx
+
 env = dotenv_values(root / ".env")
 if (
     env.get("APP_ENV") != "development"
@@ -49,7 +55,15 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
             page.get_by_text("최근 등록 문서").wait_for()
 
         page.goto(url + "/login")
-        page.wait_for_function("navigator.serviceWorker.controller !== null")
+        page.evaluate("""() => new Promise((resolve, reject) => {
+            const sw = navigator.serviceWorker;
+            if (sw.controller) return resolve();
+            const timer = setTimeout(() => reject(Error("서비스 워커 등록 실패")), 15000);
+            sw.addEventListener("controllerchange", () => {
+                clearTimeout(timer);
+                resolve();
+            }, {once:true});
+        })""")
         assert page.evaluate("navigator.serviceWorker.controller.scriptURL") == url + "/sw.js"
         assert page.locator('link[rel="manifest"]').get_attribute("href") == "/manifest.webmanifest"
         devtools = page.context.new_cdp_session(page)
@@ -57,7 +71,7 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
         assert not app["errors"], app["errors"]
         manifest = json.loads(app["data"])
         assert manifest["display"] == "standalone" and manifest["scope"] == "/"
-        assert manifest["id"] == manifest["start_url"] == "/dashboard"
+        assert manifest["id"] == "/dashboard" and manifest["start_url"] == "/login"
         icons = manifest["icons"]
         assert {"192x192", "512x512"} <= {i["sizes"] for i in icons if i.get("purpose", "any") == "any"}
         assert any(i.get("purpose") == "maskable" for i in icons)
@@ -73,6 +87,13 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
         assert not problems, problems
         capture("login")
         login()
+        page.goto(url + "/login")
+        resume = page.get_by_role("button", name="기존 계정으로 계속")
+        resume.wait_for()
+        assert page.url == url + "/login"
+        capture("switch")
+        resume.click()
+        page.get_by_text("최근 등록 문서").wait_for()
         page.get_by_role("button", name="앱 설치", exact=True).wait_for()
         capture("home")
         page.get_by_text("2026년 3월 주보를 보여줘", exact=True).click()
@@ -142,6 +163,64 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
         guide.wait_for(state="hidden")
         page.evaluate('window.dispatchEvent(new Event("appinstalled"))')
         install.wait_for(state="hidden")
+        page.goto(url + "/documents/upload")
+        page.get_by_text("문서 등록 권한이 필요합니다").wait_for()
+        assert not page.locator('input[type=file]').count()
+        page.get_by_role("link", name="다른 계정으로 로그인").click()
+        page.locator("input[name=email]").fill("youth-staff@example.test")
+        page.locator("input[name=password]").fill(env["DEMO_PASSWORD"])
+        page.get_by_role("button", name="로그인", exact=True).click()
+        picker = page.get_by_label("파일 선택", exact=True)
+        picker.wait_for(state="attached")
+        assert page.url == url + "/documents/upload"
+        if width == 1440:
+            term = "별숲" + uuid4().hex[:10].translate(str.maketrans("0123456789", "ghijklmnop"))
+            raw = make_docx(marker=" " + term)
+            picker.set_input_files({"name": "빈파일.txt", "mimeType": "text/plain", "buffer": b""})
+            page.get_by_role("alert").filter(has_text="비어 있지").wait_for()
+            picker.set_input_files({"name": "가상 회의록.docx", "mimeType": DOCX_MIME, "buffer": raw})
+            page.locator("textarea").wait_for()
+            reviewed = page.locator("textarea").input_value()
+            assert term in reviewed and "장소\t교육관" in reviewed
+            assert page.locator('select[name=document_type_id] option:checked').inner_text() == "회의록"
+            capture("review")
+            with page.expect_response(lambda r: r.url.endswith("/api/documents") and r.request.method == "POST") as saved:
+                page.get_by_role("button", name="저장", exact=True).click()
+            assert saved.value.status == 201, saved.value.status
+            doc = saved.value.json()["id"]
+            session = None
+            try:
+                page.get_by_text("검수 중", exact=True).wait_for()
+                page.get_by_role("link", name="문서함", exact=True).click()
+                page.wait_for_url("**/documents?manage=true")
+                page.get_by_label("문서 검색").fill(term)
+                page.get_by_role("button", name="검색", exact=True).click()
+                page.locator('main a[href="/documents/' + doc + '"]').first.click()
+                page.get_by_role("button", name="수정·검수").click()
+                page.get_by_label("처리 상태").select_option("published")
+                page.get_by_role("button", name="검수 완료 및 게시").click()
+                page.get_by_text("게시 완료", exact=True).wait_for()
+                page.goto(url + "/chat")
+                page.get_by_label("질문", exact=True).fill(term + " 알려줘")
+                with page.expect_response(lambda r: r.url.endswith("/api/chat")) as chat:
+                    page.get_by_role("button", name="질문 보내기").click()
+                session = chat.value.json()["session_id"]
+                page.locator(".evidence p").filter(has_text=term).wait_for()
+                page.get_by_text("원본 열람", exact=True).click()
+                assert page.locator("pre").text_content() == reviewed
+                with page.expect_download() as original:
+                    page.get_by_role("button", name="다운로드", exact=True).click()
+                assert original.value.path().read_bytes() == raw
+                assert original.value.suggested_filename == "가상 회의록.docx"
+                print("Word 등록 → 검수 → 게시 → 질문 → 원본 일치 OK", flush=True)
+            finally:
+                # Only remove the local fixture created in this browser run.
+                sb = create_client(env["SUPABASE_URL"], env["SUPABASE_SECRET_KEY"])
+                if session:
+                    sb.table("chat_sessions").delete().eq("id", session).execute()
+                row = sb.table("documents").select("storage_path").eq("id", doc).single().execute().data
+                sb.storage.from_("church-originals").remove([row["storage_path"]])
+                sb.table("documents").delete().eq("id", doc).execute()
         assert not errors, errors
         print(width, "OK", flush=True)
         context.close()

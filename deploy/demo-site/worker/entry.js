@@ -86,6 +86,15 @@ export default {
         headers.set("apikey",key);
       } else if(!upstream.endsWith(".onrender.com")) return unavailable();
       const r=await fetch(upstream+path+query,{method,headers,body,redirect:"manual"});
+      // Distinguish a known application failure from a sleeping Render instance.
+      // Never forward an upstream HTML error, internal traceback or storage details.
+      if (api && (r.status===502 || r.status===503) &&
+          r.headers.get("Content-Type")?.includes("application/json")) {
+        const detail=(await r.json())?.detail;
+        if (["원본 보관에 실패했습니다.","자료 저장소의 응답이 지연되고 있습니다.",
+             "자료 처리에 실패했습니다. 입력값과 권한을 확인해 주세요."].includes(detail))
+          return error(r.status,detail);
+      }
       if(r.status>=500||r.status>=300&&r.status<400)return unavailable();
       const out=new Headers(defaults);
       for(const k of ["Content-Type","Content-Disposition","Retry-After"]){

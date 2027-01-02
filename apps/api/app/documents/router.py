@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pypdf import PdfReader
 
 from app.auth.session import User
+from app.documents.word import DOCX, extract_word
 from app.storage import originals
 
 router = APIRouter(prefix="/api")
@@ -105,6 +106,16 @@ def extract(file):
     if not raw or len(raw) > 10485760:
         raise HTTPException(413, "비어 있지 않은 10MB 이하 파일을 선택하세요.")
     suffix = Path(file.filename or "").suffix.lower()
+    if suffix == ".docx":
+        try:
+            text = extract_word(raw)
+        except OverflowError:
+            raise HTTPException(422, "Word 본문이 20만 자를 넘습니다. 나누어 등록해 주세요.")
+        except Exception:
+            raise HTTPException(
+                422, "Word 본문을 읽을 수 없습니다. 암호와 매크로가 없는 DOCX로 다시 저장해 주세요."
+            )
+        return raw, DOCX, [dict(content=text, page_number=None)]
     try:
         if suffix == ".txt" and b"\0" not in raw and not raw.startswith(b"%PDF"):
             return (
@@ -125,11 +136,13 @@ def extract(file):
         pass
     raise HTTPException(
         422,
-        "UTF-8 TXT 또는 암호가 없는 100쪽 이하 PDF만 지원합니다. HWP는 변환 후 등록하세요.",
+        "UTF-8 TXT 또는 암호가 없는 100쪽 이하 PDF, Word DOCX를 선택하세요.",
     )
 
 
 def split(pages):
+    if sum(len(p["content"]) for p in pages) > 200000:
+        raise HTTPException(422, "20만 자 이하로 나눠 주세요.")
     parts = []
     for p in pages:
         text = p["content"].strip()
@@ -186,7 +199,7 @@ def create(user: User, file: UploadFile, metadata: str = Form(...)):
     ):
         raise HTTPException(422, "PDF 원본의 페이지 번호를 확인하세요.")
     parts = split(meta.pop("parts", pages))
-    if mime == "text/plain":
+    if mime != "application/pdf":
         for p in parts:
             p["page_number"] = None
     meta.update(file_name=Path(file.filename).name, mime_type=mime)
@@ -201,7 +214,7 @@ def edit(user: User, doc: UUID, f: Change):
     check_editor(user, old["department_id"])
     meta = f.model_dump(mode="json", exclude_none=True)
     parts = split(meta.pop("parts")) if f.parts else None
-    if parts and old["mime_type"] == "text/plain":
+    if parts and old["mime_type"] != "application/pdf":
         for p in parts:
             p["page_number"] = None
     readers = meta.pop("readers", None)

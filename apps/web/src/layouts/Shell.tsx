@@ -45,7 +45,7 @@ export function Shell() {
         ? me.role !== "member"
         : true,
   );
-  const current = allowed.find(([u]) => u === pathname)?.[1] || "문서 상세";
+  const current = nav.find(([u]) => u === pathname)?.[1] || "문서 상세";
   useEffect(() => {
     toggle(false);
     window.scrollTo(0, 0);
@@ -123,12 +123,21 @@ export function Shell() {
           <ChevronRight size={15} />
           <strong>{current}</strong>
           <span className="mode ml-auto">
-            {me.mode === "demo" ? "DEMO MODE" : "LIVE 가능"}
+            {me.mode === "demo" ? "내부 검색" : "AI 사용 가능"}
           </span>
           <small className="desktop">가상 시연 자료</small>
           <InstallApp />
         </header>
         <main key={pathname}>
+          {me.role === "member" && pathname === "/documents" && (
+            <p className="bg-teal-50 text-teal-900 text-sm text-center px-4 py-3">
+              일반 교인은 문서를 열람할 수 있습니다. 등록하려면{" "}
+              <Link className="underline font-semibold" to="/login" state={{ from: "/documents/upload" }}>
+                담당자 또는 관리자 계정으로 로그인
+              </Link>
+              하세요.
+            </p>
+          )}
           <Outlet />
         </main>
       </div>

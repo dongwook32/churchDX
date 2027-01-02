@@ -1,15 +1,36 @@
 import { useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, ArrowRight, LockKeyhole } from "lucide-react";
 import { Brand } from "../layouts/Shell";
 import { auth } from "../services/api";
 import { Button } from "../components/ui/button";
 import { InstallApp } from "../features/InstallApp";
-export function Login({ message = "" }: { message?: string }) {
+export function Login({ signedIn }: { signedIn: boolean }) {
+  const navigate = useNavigate();
+  const from = useLocation().state?.from;
+  // Only resume known, same-app routes. Access is checked again by /me and each API.
+  const destination = typeof from === "string" &&
+    /^\/(?:dashboard|chat|settings|admin|documents(?:\/(?:upload|[\da-f-]{36}))?)\/?(?:\?.*)?$/i.test(from)
+    ? from
+    : "/dashboard";
   const [show, see] = useState(false),
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
+  async function signOut() {
+    wait(true);
+    fail("");
+    try {
+      const { error } = await auth.signOut({ scope: "local" });
+      if (error) throw error;
+    } catch {
+      fail("로그아웃하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.");
+    } finally {
+      wait(false);
+    }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     wait(true);
     fail("");
     const form = new FormData(e.currentTarget);
@@ -18,14 +39,17 @@ export function Login({ message = "" }: { message?: string }) {
         email: String(form.get("email")).trim(),
         password: String(form.get("password")),
       });
-      if (error)
+      if (error) {
         fail(
           !error.status || error.status >= 500
             ? "인증 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."
-          : error.status === 429
-            ? "로그인 요청이 많습니다. 잠시 후 다시 시도하세요."
-            : "이메일과 비밀번호를 확인해 주세요.",
+            : error.status === 429
+              ? "로그인 요청이 많습니다. 잠시 후 다시 시도하세요."
+              : "이메일과 비밀번호를 확인해 주세요.",
         );
+        return;
+      }
+      navigate(destination, { replace: true });
     } catch {
       fail("인증 서버에 연결할 수 없습니다.");
     } finally {
@@ -56,7 +80,22 @@ export function Login({ message = "" }: { message?: string }) {
           <Brand />
         </div>
         <h2>로그인</h2>
-        <p className="sub mt-2 mb-8">승인된 교회 계정으로 시작하세요.</p>
+        {signedIn ? (
+          <div className="mt-3 mb-6">
+            <div className="flex flex-wrap gap-2 mb-3">
+              <Button type="button" variant="secondary" disabled={busy}
+                onClick={() => navigate(destination, { replace: true })}>
+                기존 계정으로 계속
+              </Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={signOut}>
+                로그아웃
+              </Button>
+            </div>
+            <p className="sub">다른 계정으로 로그인하려면 아래에 입력하세요.</p>
+          </div>
+        ) : (
+          <p className="sub mt-2 mb-8">승인된 교회 계정으로 시작하세요.</p>
+        )}
         <label>
           이메일
           <input
@@ -87,7 +126,7 @@ export function Login({ message = "" }: { message?: string }) {
             </button>
           </div>
         </label>
-        {(error || message) && <p role="alert">{error || message}</p>}
+        {error && <p role="alert">{error}</p>}
         <Button disabled={busy} className="w-full h-13 mt-3">
           {busy ? "접속 중…" : "로그인"}
           <ArrowRight />
@@ -95,7 +134,7 @@ export function Login({ message = "" }: { message?: string }) {
         <InstallApp />
         <div className="flex items-center gap-2 justify-center mt-7 sub text-sm">
           <LockKeyhole size={15} />
-          가상 자료를 사용하는 시연 환경입니다.
+          문서 등록은 부서 업무 담당자와 관리자만 가능합니다.
         </div>
       </form>
     </div>

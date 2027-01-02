@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import httpx
 import pytest
@@ -27,6 +28,7 @@ from app.main import app
 from app.rag import answer as rag
 from fastapi import UploadFile
 from pypdf import PdfWriter
+from fixtures.word import DOCX_MIME, make_docx
 
 API = settings.supabase_url
 KEY = settings.supabase_publishable_key
@@ -400,10 +402,12 @@ def test_additional_readers(people):
     assert member.get("/api/chat/sessions/" + r["session_id"]).json() == []
 
 
-def test_pdf_text():
-    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+@pytest.fixture
+def text_pdf():
+    from pypdf.generic import ContentStream, DictionaryObject, NameObject
 
     writer = PdfWriter()
+    writer.add_blank_page(width=300, height=300)
     page = writer.add_blank_page(width=300, height=300)
     font = DictionaryObject(
         {
@@ -415,11 +419,109 @@ def test_pdf_text():
     page[NameObject("/Resources")] = DictionaryObject(
         {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
     )
-    body = DecodedStreamObject()
+    body = ContentStream(None, writer)
     body.set_data(b"BT /F1 14 Tf 10 100 Td (Fictional demo) Tj ET")
-    page[NameObject("/Contents")] = body
+    page.replace_contents(body)
     buf = BytesIO()
     writer.write(buf)
-    buf.seek(0)
-    p = extract(UploadFile(file=buf, filename="demo.pdf"))[2][0]
-    assert p["page_number"] == 1 and "Fictional demo" in p["content"]
+    return buf.getvalue()
+
+
+def test_pdf_text(text_pdf):
+    pages = extract(UploadFile(file=BytesIO(text_pdf), filename="demo.pdf"))[2]
+    assert pages[0] == dict(page_number=1, content="")
+    assert pages[1]["page_number"] == 2 and "Fictional demo" in pages[1]["content"]
+
+
+@pytest.mark.parametrize("invalid", ["unrelated_zip", "doctype"])
+def test_invalid_docx(people, invalid):
+    if invalid == "unrelated_zip":
+        buf = BytesIO()
+        with ZipFile(buf, "w", compression=ZIP_DEFLATED) as package:
+            package.writestr("notes.txt", "가상 안내문")
+        content = buf.getvalue()
+    else:
+        content = make_docx('<!DOCTYPE w:document [<!ENTITY label "test">]>')
+    response = people["admin"].post(
+        "/api/documents/extract", files={"file": ("자료.docx", content, DOCX_MIME)}
+    )
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("extension", ["txt", "pdf", "docx"])
+def test_admin_review_and_publish(people, text_pdf, extension):
+    admin, member = people["admin"], people["member"]
+    me = admin.get("/api/me").json()
+    if extension == "pdf":
+        original, mime, page, text = text_pdf, "application/pdf", 2, "Fictional demo"
+    elif extension == "docx":
+        original, mime, page = make_docx(), DOCX_MIME, None
+        text = "가상안내문\n토요일 모임\n장소\t교육관"
+    else:
+        text = "가상 안내문"
+        original, mime, page = text.encode("utf-8-sig"), "text/plain", None
+    files = {"file": (f"검수 자료.{extension}", original, mime)}
+    extracted = admin.post("/api/documents/extract", files=files)
+    assert extracted.status_code == 200, extracted.text
+    # Match the editor: skip empty pages, retaining the original page numbers.
+    pages = extracted.json()
+    if extension == "docx":
+        assert len(pages) == 1 and pages[0]["page_number"] is None
+    parts = [p for p in pages if p["content"].strip()]
+    assert len(parts) == 1 and parts[0]["page_number"] == page
+    assert list(filter(None, parts[0]["content"].splitlines())) == text.splitlines()
+    # The unique term appears only in the reviewed text, never in the original.
+    letters = str.maketrans("0123456789", "ghijklmnop")  # Avoid date parsing.
+    term = "별빛검수" + uuid4().hex[:12].translate(letters)
+    parts[0]["content"] = f"{text} {term}"
+    metadata = dict(
+        title="가상 검수 자료",
+        document_date="2026-02-01",
+        department_id=me["departments"][0]["id"],
+        document_type_id=me["types"][0]["id"],
+        status="reviewing",
+        visibility="department",
+        keywords=["가상"],
+        event_key="",
+        external_ai_allowed=False,
+        parts=parts,
+        readers=[],
+    )
+    created = admin.post(
+        "/api/documents",
+        files=files,
+        data={"metadata": json.dumps(metadata, ensure_ascii=False)},
+    )
+    assert created.status_code == 201, created.text
+    doc = created.json()["id"]
+    path = "/api/documents/" + doc
+    session = None
+    try:
+        review = admin.get("/api/documents", params={"q": term, "manage": "true"})
+        assert review.status_code == 200, review.text
+        assert [d["id"] for d in review.json()["items"]] == [doc]
+        assert not find(admin, term) and not find(member, term)
+        assert member.get(path + "/download").status_code == 404
+        published = admin.patch(
+            path, json={"status": "published", "visibility": "church", "readers": []}
+        )
+        assert published.status_code == 200, published.text
+        assert [d["id"] for d in find(member, term)] == [doc]
+        answer = chat(member, term)
+        session = answer["session_id"]
+        assert answer["status"] == "answered" and term in answer["answer"]
+        (source,) = answer["sources"]
+        assert source["document_id"] == doc and source["page_number"] == page
+        assert source["content"] == parts[0]["content"]
+        assert source["original_url"] == path + "/download"
+        download = member.get(source["original_url"])
+        assert download.status_code == 200 and download.content == original
+        assert download.headers["content-type"].split(";")[0] == mime
+    finally:
+        sb = create_client(API, settings.supabase_secret_key)
+        if session:
+            sb.table("chat_sessions").delete().eq("id", session).execute()
+        sb.storage.from_("church-originals").remove(
+            [f"{me['church']['id']}/{me['id']}/{doc}"]
+        )
+        sb.table("documents").delete().eq("id", doc).execute()

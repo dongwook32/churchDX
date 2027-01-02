@@ -4,7 +4,7 @@
   "short_name": "교회GPT",
   "description": "교회 문서를 검색하고 답변의 근거와 원본을 확인하세요.",
   "lang": "ko",
-  "start_url": "/dashboard",
+  "start_url": "/login",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f6f8fa",

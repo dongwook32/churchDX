@@ -26,6 +26,8 @@ click==8.5.1
     #   uvicorn
 cryptography==51.0.1
     # via pyjwt
+defusedxml==0.7.1
+    # via -r apps/api/requirements.in
 deprecation==2.1.0
     # via
     #   postgrest

@@ -809,7 +809,7 @@ article {
   }
   .login form {
     width: min(420px, 90%);
-    padding-bottom: clamp(145px, 35vw, 305px);
+    padding-bottom: min(54vw, 350px);
   }
   .login h2 {
     font-size: 26px;

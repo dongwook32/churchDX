@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from "react-router-dom";
 import "pretendard/dist/web/variable/pretendardvariable.css";
 import "./style.css";
 import { Shell } from "./layouts/Shell";
@@ -35,9 +35,7 @@ function Protected() {
       <div className="empty flex-col">
         <p role="alert">{error}</p>
         <Button onClick={reload}>다시 시도</Button>
-        <button onClick={() => auth.signOut({ scope: "local" })}>
-          로그인으로 돌아가기
-        </button>
+        <Link to="/login">로그인으로 돌아가기</Link>
       </div>
     );
   if (!me) return slow ? (
@@ -57,7 +55,25 @@ function Protected() {
             path="/documents/upload"
             element={
               me.role === "member" ? (
-                <Navigate replace to="/documents" />
+                <div className="container-page narrow">
+                  <section className="panel">
+                    <h1>문서 등록 권한이 필요합니다</h1>
+                    <p className="my-4">
+                      현재 일반 교인 계정으로 로그인했습니다. 문서는 해당 부서 업무 담당자나
+                      관리자가 등록할 수 있습니다.
+                    </p>
+                    <div className="flex flex-wrap gap-3">
+                      <Button asChild>
+                        <Link to="/login" state={{ from: "/documents/upload" }}>
+                          다른 계정으로 로그인
+                        </Link>
+                      </Button>
+                      <Button asChild variant="outline">
+                        <Link to="/documents">문서함으로 이동</Link>
+                      </Button>
+                    </div>
+                  </section>
+                </div>
               ) : (
                 <Editor />
               )
@@ -73,18 +89,38 @@ function Protected() {
   );
 }
 function App() {
-  const [uid, set] = useState<string>();
+  const { pathname, search } = useLocation();
   useEffect(() => {
-    const { data } = auth.onAuthStateChange((_, s) => set(s?.user.id || ""));
+    // Wake the API once while the user is choosing a login. No keep-alive polling.
+    if (pathname === "/login") void fetch("/health", { cache: "no-store" }).catch(() => {});
+  }, [pathname]);
+  const [session, setSession] = useState<{ uid: string; signedOut: boolean }>();
+  useEffect(() => {
+    const { data } = auth.onAuthStateChange((event, s) => {
+      setSession({ uid: s?.user.id || "", signedOut: event === "SIGNED_OUT" });
+    });
     return () => data.subscription.unsubscribe();
   }, []);
-  if (uid === undefined) return <Status />;
-  return uid ? (
-    <Protected key={uid} />
-  ) : (
+  if (!session) return <Status />;
+  // A restored session must not redirect a user who explicitly opened /login.
+  return (
     <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="*" element={<Navigate replace to="/login" />} />
+      <Route path="/" element={<Navigate replace to="/login" />} />
+      <Route path="/login" element={<Login signedIn={!!session.uid} />} />
+      <Route
+        path="*"
+        element={
+          session.uid ? (
+            <Protected key={session.uid} />
+          ) : (
+            <Navigate
+              replace
+              to="/login"
+              state={session.signedOut ? null : { from: pathname + search }}
+            />
+          )
+        }
+      />
     </Routes>
   );
 }

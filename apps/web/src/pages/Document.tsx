@@ -13,6 +13,46 @@ import { api, original } from "../services/api";
 import { label, day } from "../lib/labels";
 import type { Doc, Member, Part } from "../types";
 
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const tooLong = "본문이 20만 자를 넘습니다. 나누어 등록해 주세요.";
+
+// Count Unicode code points like Python, without allocating an array for large files.
+function overTextLimit(texts: string[]) {
+  let remaining = 200000;
+  for (const text of texts) {
+    if (text.length > remaining * 2) return true;
+    for (const _ of text) if (--remaining < 0) return true;
+  }
+  return false;
+}
+
+// Keep supported originals byte-for-byte. The API validates the DOCX package.
+async function checkOriginal(file: File) {
+  const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  const pdf = String.fromCharCode(...head) === "%PDF-";
+  if (/\.pdf$/i.test(file.name)) {
+    if (!pdf)
+      throw Error("PDF 형식을 확인할 수 없습니다. 원본 프로그램에서 ‘PDF로 저장’ 후 다시 선택하세요.");
+    return;
+  }
+  if (pdf) throw Error("PDF 파일입니다. 확장자를 .pdf로 확인해 주세요.");
+  if (/\.docx$/i.test(file.name)) {
+    if (String.fromCharCode(...head.slice(0, 4)) !== "PK\x03\x04")
+      throw Error("Word에서 암호를 해제하고 ‘Word 문서(.docx)’로 다시 저장해 주세요.");
+    return;
+  }
+  const buffer = await file.arrayBuffer();
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    throw Error("TXT 인코딩을 읽을 수 없습니다. 메모장에서 ‘다른 이름으로 저장’ → 인코딩 ‘UTF-8’을 선택하세요.");
+  }
+  if (text.includes("\0"))
+    throw Error("UTF-8 텍스트 파일로 다시 저장해 주세요.");
+  if (overTextLimit([text])) throw Error(tooLong);
+}
+
 export function Document() {
   const { id } = useParams(),
     me = useMe(),
@@ -25,6 +65,8 @@ export function Document() {
     [issue, fail] = useState("");
   useEffect(() => {
     if (!d || !preview) return;
+    fail("");
+    if (d.mime_type !== "application/pdf" && d.mime_type !== "text/plain") return;
     let link = "",
       active = true;
     original(d.id)
@@ -36,7 +78,9 @@ export function Document() {
           setURL(link);
         }
       })
-      .catch((e) => fail(e.message));
+      .catch((e) => {
+        if (active) fail(e.message);
+      });
     return () => {
       active = false;
       if (link) URL.revokeObjectURL(link);
@@ -60,12 +104,16 @@ export function Document() {
         }}
       />
     );
+  const isWord = d.mime_type === DOCX;
   const editable =
     me.role === "admin" ||
     (me.teams[d.department_id] === "staff" && d.visibility !== "restricted");
   return (
     <div className="container-page narrow">
-      <Link to="/documents" className="inline-flex gap-2 items-center mb-6">
+      <Link
+        to={d.status === "published" ? "/documents" : "/documents?manage=true"}
+        className="inline-flex gap-2 items-center mb-6"
+      >
         <ArrowLeft size={17} />
         문서함
       </Link>
@@ -86,6 +134,12 @@ export function Document() {
         )}
       </div>
       <section className="panel mb-5">
+        {editable && d.status === "reviewing" && (
+          <p className="mb-4 rounded-lg bg-teal-50 p-4 text-sm leading-6 text-teal-900">
+            검수 중인 문서는 문서함의 ‘검수·보관 포함’에서 확인할 수 있습니다.
+            ‘수정·검수’에서 게시하면 열람 권한이 있는 교인이 검색하고 질문할 수 있습니다.
+          </p>
+        )}
         <div className="flex flex-wrap gap-2 items-center mb-5">
           {[
             label[d.status],
@@ -101,7 +155,7 @@ export function Document() {
           <strong className="mr-auto">{d.file_name}</strong>
           <Button variant="outline" onClick={() => open(!preview)}>
             <Eye size={18} />
-            {preview ? "미리보기 닫기" : "원본 미리보기"}
+            {preview ? "미리보기 닫기" : isWord ? "검수 본문 미리보기" : "원본 미리보기"}
           </Button>
           <Button
             onClick={async () => {
@@ -144,10 +198,17 @@ export function Document() {
             </Button>
           )}
         {issue && <p role="alert">{issue}</p>}
-        {preview &&
+        {preview && isWord && (
+          <div className="mt-5">
+            <h2>검수 본문 미리보기</h2>
+            <small>표와 본문을 텍스트로 표시합니다. 원본 서식과 이미지는 다운로드 후 Word에서 확인하세요.</small>
+            <pre className="raw">{d.parts.map((p) => p.content).join("")}</pre>
+          </div>
+        )}
+        {preview && (d.mime_type === "text/plain" || d.mime_type === "application/pdf") &&
           !issue &&
           (url ? (
-            text ? (
+            d.mime_type === "text/plain" ? (
               <pre className="raw">{text}</pre>
             ) : (
               <iframe
@@ -160,20 +221,24 @@ export function Document() {
             <Status />
           ))}
       </section>
-      <section className="panel">
-        <h2>추출 본문</h2>
-        {d.parts.map((p, i) => (
-          <div className="mt-5 leading-8 whitespace-pre-wrap" key={i}>
-            {p.page_number && <small>{p.page_number}쪽</small>}
-            {p.content}
-          </div>
-        ))}
+      {(!preview || !isWord) && (
+        <section className="panel">
+          <h2>추출 본문</h2>
+          {d.parts.map((p, i) => (
+            <div className="mt-5 leading-8 whitespace-pre-wrap" key={i}>
+              {p.page_number && <small>{p.page_number}쪽</small>}
+              {p.content}
+            </div>
+          ))}
+        </section>
+      )}
+      {d.keywords.length > 0 && (
         <div className="flex gap-3 mt-6 flex-wrap text-teal-700">
           {d.keywords.map((k, i) => (
             <span key={i}>#{k}</span>
           ))}
         </div>
-      </section>
+      )}
     </div>
   );
 }
@@ -194,35 +259,68 @@ export function Editor({
   const [file, pick] = useState<File>(),
     [title, name] = useState(doc?.title || ""),
     [pages, parts] = useState<Part[]>(doc?.parts || []);
+  const [kind, setKind] = useState(doc?.document_type_id || "");
+  const [suggested, setSuggested] = useState(false);
   const [busy, wait] = useState(false),
+    [fileIssue, fileError] = useState(""),
     [issue, fail] = useState(""),
     [state, select] = useState(doc?.status || "reviewing");
-  async function extract(f?: File) {
-    if (!f || busy) return;
-    wait(true);
+  const hasText = pages.some((p) => p.content.trim());
+  const [extracting, setExtracting] = useState(false);
+  async function extract(files: FileList | null) {
+    if (!files?.length || busy) return;
+    const f = files[0];
+    fileError("");
     fail("");
-    pick(undefined);
-    parts([]);
+    if (files.length !== 1) return fileError("파일을 한 개씩 선택해 주세요.");
+    const extension = /\.(txt|pdf|docx)$/i.exec(f.name)?.[1].toLowerCase();
+    if (!extension)
+      return fileError("TXT, PDF 또는 DOCX 파일을 선택하세요. HWP와 구형 DOC는 PDF나 DOCX로 변환해 주세요.");
+    if (!f.size || f.size > 10 * 1024 * 1024)
+      return fileError("비어 있지 않은 10MB 이하 파일을 선택하세요.");
+    wait(true);
+    setExtracting(true);
     try {
+      await checkOriginal(f);
       const form = new FormData();
-      form.append("file", f);
+      // Extraction only needs the format. Send the original name once at registration.
+      form.append("file", f, "document." + extension);
       const data = await api<Part[]>("/documents/extract", "POST", form);
+      if (!data.length) return fileError("페이지가 없는 파일입니다. 원본을 확인해 주세요.");
+      if (overTextLimit(data.map((p) => p.content))) return fileError(tooLong);
       pick(f);
-      name(f.name.replace(/\.[^.]+$/, ""));
+      name(f.name.replace(/\.[^.]+$/, "").slice(0, 160));
       parts(data);
+      // A new original always starts in review. Suggest only an unambiguous type.
+      select("reviewing");
+      const hint = (f.name + " " + data[0].content.slice(0, 100)).replace(/\s/g, "");
+      const matches = me.types.filter((t) => hint.includes(t.name.replace(/\s/g, "")));
+      const guess = matches.length === 1 ? matches[0].id : "";
+      setKind(guess || me.types.find((t) => t.name === "내부자료")?.id || "");
+      setSuggested(!!guess);
     } catch (e) {
-      fail((e as Error).message);
+      const message = (e as Error).message;
+      fileError(message.startsWith("UTF-8 TXT 또는 암호") && /\.pdf$/i.test(f.name)
+        ? "PDF를 읽지 못했습니다. 암호가 없는 100쪽 이하의 PDF인지 확인하고, 원본에서 PDF로 다시 내보내 주세요."
+        : message);
     } finally {
+      setExtracting(false);
       wait(false);
     }
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || (!doc && !file) || !hasText) return;
+    if (!title.trim()) return fail("문서 제목을 입력해 주세요.");
+    if (overTextLimit(pages.map((p) => p.content))) return fail(tooLong);
     const data = new FormData(e.currentTarget);
     const meta = {
-      ...Object.fromEntries(data),
-      title,
+      title: title.trim(),
+      department_id: data.get("department_id"),
+      document_type_id: data.get("document_type_id"),
+      document_date: data.get("document_date"),
+      visibility: data.get("visibility"),
+      event_key: data.get("event_key"),
       status: state,
       parts: pages.filter((p) => p.content.trim()),
       external_ai_allowed: data.has("external_ai_allowed"),
@@ -243,7 +341,7 @@ export function Editor({
         form.append("file", file);
         form.append("metadata", JSON.stringify(meta));
         const r = await api<{ id: string }>("/documents", "POST", form);
-        go("/documents/" + r.id);
+        go("/documents/" + r.id, { replace: true });
       }
     } catch (e) {
       fail((e as Error).message);
@@ -254,6 +352,17 @@ export function Editor({
   const teams = me.departments.filter(
     (d) => admin || me.teams[d.id] === "staff",
   );
+  if (!teams.length || !me.types.length)
+    return (
+      <div className="container-page narrow">
+        <h1>{doc ? "수정 및 검수" : "문서 등록"}</h1>
+        <p role="alert">
+          {teams.length ? "등록할 문서 유형이 없습니다." : "등록할 수 있는 담당 부서가 없습니다."}
+          {" "}관리자에게 문의해 주세요.
+        </p>
+        <Link to="/documents">문서함으로 돌아가기</Link>
+      </div>
+    );
   return (
     <div className="container-page narrow">
       <div className="page-title">
@@ -261,25 +370,48 @@ export function Editor({
       </div>
       <form className="panel editor" onSubmit={submit}>
         {!doc && (
-          <label
-            className="drop"
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              void extract(e.dataTransfer.files[0]);
-            }}
-          >
-            <UploadCloud size={32} />
-            {file?.name || "파일을 끌어 놓거나 클릭해서 선택하세요"}
-            <small>텍스트 PDF · UTF-8 TXT / 최대 10MB</small>
-            <input
-              className="sr-only"
-              type="file"
-              accept=".txt,.pdf"
-              disabled={busy}
-              onChange={(e) => extract(e.target.files?.[0])}
-            />
-          </label>
+          <div className="min-w-0">
+            <label
+              className="drop text-center"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                void extract(e.dataTransfer.files);
+              }}
+            >
+              <UploadCloud size={32} />
+              <strong className="break-all">
+                {file?.name || "파일을 끌어 놓거나 클릭해서 선택하세요"}
+              </strong>
+              <small>PDF 100쪽 이하 · UTF-8 TXT · Word DOCX</small>
+              <small>최대 10MB · 본문 20만 자 이하</small>
+              <span className="rounded-lg bg-teal-700 px-4 py-2 text-sm text-white">
+                {file ? "다른 파일 선택" : "파일 선택"}
+              </span>
+              <input
+                aria-label="파일 선택"
+                className="sr-only"
+                type="file"
+                accept={".txt,.pdf,.docx,text/plain,application/pdf," + DOCX}
+                disabled={busy}
+                onChange={(e) => {
+                  void extract(e.currentTarget.files);
+                  // 같은 파일을 다시 선택해도 추출을 재시도합니다.
+                  e.currentTarget.value = "";
+                }}
+              />
+            </label>
+            {fileIssue && <p role="alert">{fileIssue}{file && " 기존에 선택한 파일은 유지됩니다."}</p>}
+            <p className="mt-3 text-sm text-teal-800" role="status">
+              {extracting
+                ? "파일에서 본문을 추출하고 있습니다…"
+                : file
+                  ? hasText
+                    ? "파일을 읽었습니다. 부서와 문서 유형, 본문을 확인한 뒤 저장하거나 게시하세요."
+                    : "읽을 수 있는 글자가 없습니다. 아래 본문 검수란에 내용을 직접 입력하세요."
+                  : null}
+            </p>
+          </div>
         )}
         <label>
           문서 제목
@@ -307,18 +439,22 @@ export function Editor({
           </label>
           <label>
             담당 부서
-            <select name="department_id" defaultValue={doc?.department_id}>
+            <select required name="department_id" defaultValue={doc?.department_id}>
               <Options items={teams} />
             </select>
           </label>
           <label>
             문서 유형
             <select
+              required
               name="document_type_id"
-              defaultValue={doc?.document_type_id}
+              value={kind}
+              onChange={(e) => { setKind(e.target.value); setSuggested(false); }}
             >
+              <option value="" disabled>유형 선택</option>
               <Options items={me.types} />
             </select>
+            {suggested && <small>파일명과 본문 첫 부분에서 찾은 유형입니다.</small>}
           </label>
           <label>
             공개 범위
@@ -387,7 +523,10 @@ export function Editor({
           <>
             <h3>본문 검수</h3>
             <small>
-              스캔한 쪽은 직접 입력해 주세요. 본문 수정은 보관된 원본 파일에
+              {doc?.mime_type === DOCX || /\.docx$/i.test(file?.name || "")
+                ? "Word 본문과 표에서 추출한 텍스트를 확인해 주세요. "
+                : "스캔한 쪽은 직접 입력해 주세요. "}
+              본문 수정은 보관된 원본 파일에
               영향을 주지 않습니다.
             </small>
             {pages.map((p, i) => (
@@ -421,6 +560,11 @@ export function Editor({
             ))}
           </select>
         </label>
+        <small>
+          {state === "published"
+            ? "게시하면 공개 범위에 따라 문서함과 교회GPT에서 검색할 수 있습니다."
+            : "저장 후 문서함에서 ‘검수·보관 포함’을 선택하면 찾을 수 있습니다. 교회GPT는 게시된 문서만 검색합니다."}
+        </small>
         {issue && <p role="alert">{issue}</p>}
         <div className="flex justify-end gap-2">
           <Button
@@ -430,7 +574,7 @@ export function Editor({
           >
             취소
           </Button>
-          <Button disabled={busy || !pages.some((p) => p.content.trim())}>
+          <Button type="submit" disabled={busy || !hasText}>
             {busy
               ? "처리 중…"
               : state === "published"
