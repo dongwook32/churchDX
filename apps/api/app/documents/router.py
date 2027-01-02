@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pypdf import PdfReader
 
 from app.auth.session import User
-from app.documents.word import DOCX, extract_word
+from app.documents.formats import LIMIT, MIME, extract_text
 from app.storage import originals
 
 router = APIRouter(prefix="/api")
@@ -105,39 +105,40 @@ def extract(file):
     raw = file.file.read(10485761)
     if not raw or len(raw) > 10485760:
         raise HTTPException(413, "비어 있지 않은 10MB 이하 파일을 선택하세요.")
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix == ".docx":
-        try:
-            text = extract_word(raw)
-        except OverflowError:
-            raise HTTPException(422, "Word 본문이 20만 자를 넘습니다. 나누어 등록해 주세요.")
-        except Exception:
-            raise HTTPException(
-                422, "Word 본문을 읽을 수 없습니다. 암호와 매크로가 없는 DOCX로 다시 저장해 주세요."
-            )
-        return raw, DOCX, [dict(content=text, page_number=None)]
+    ext = Path(file.filename or "").suffix.lower().lstrip(".")
+    if ext not in MIME:
+        raise HTTPException(422, "지원하지 않는 형식입니다. PDF, DOCX 또는 TXT로 저장해 주세요.")
     try:
-        if suffix == ".txt" and b"\0" not in raw and not raw.startswith(b"%PDF"):
-            return (
-                raw,
-                "text/plain",
-                [dict(content=raw.decode("utf-8-sig"), page_number=None)],
-            )
-        if suffix == ".pdf" and raw.startswith(b"%PDF-"):
-            pdf = PdfReader(BytesIO(raw))
-            if pdf.is_encrypted or len(pdf.pages) > 100:
+        if ext == "pdf":
+            if not raw.lstrip().startswith(b"%PDF-"):
                 raise ValueError()
-            pages = [
-                dict(content=p.extract_text(), page_number=i + 1)
-                for i, p in enumerate(pdf.pages)
-            ]
-            return raw, "application/pdf", pages
+            pdf = PdfReader(BytesIO(raw))
+            if pdf.is_encrypted:
+                raise HTTPException(422, "암호가 없는 PDF를 선택하세요.")
+            if not 1 <= len(pdf.pages) <= 100:
+                raise HTTPException(422, "PDF는 1~100쪽씩 나눠 등록해 주세요.")
+            pages = []
+            total = 0
+            for number, page in enumerate(pdf.pages, 1):
+                content = page.extract_text() or ""
+                total += len(content)
+                if total > LIMIT:
+                    raise OverflowError()
+                pages.append(dict(content=content.replace("\0", ""), page_number=number))
+        else:
+            content = extract_text(raw, ext)
+            if len(content) > LIMIT:
+                raise OverflowError()
+            pages = [dict(content=content.replace("\0", ""), page_number=None)]
+    except HTTPException:
+        raise
+    except OverflowError:
+        raise HTTPException(422, "본문이 20만 자를 넘습니다. 파일을 나누어 등록해 주세요.")
     except Exception:
-        pass
-    raise HTTPException(
-        422,
-        "UTF-8 TXT 또는 암호가 없는 100쪽 이하 PDF, Word DOCX를 선택하세요.",
-    )
+        raise HTTPException(
+            422, f"{ext.upper()} 본문을 읽지 못했습니다. 파일 형식과 암호·배포용 설정을 확인하고 일반 문서나 PDF로 다시 저장해 주세요."
+        )
+    return raw, MIME[ext], pages
 
 
 def split(pages):
@@ -160,10 +161,7 @@ def split(pages):
 @router.post("/documents/extract")
 def inspect(user: User, file: UploadFile):
     check_editor(user)
-    pages = extract(file)[2]
-    if sum(len(p["content"]) for p in pages) > 200000:
-        raise HTTPException(422, "20만 자 이하로 나눠 주세요.")
-    return pages
+    return extract(file)[2]
 
 
 def save(user, doc, meta, parts, readers):

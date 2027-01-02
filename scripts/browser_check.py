@@ -14,6 +14,8 @@ from supabase import create_client
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from fixtures.word import DOCX_MIME, make_docx
+sys.path.insert(0, str(root / "apps/api"))
+from fixtures.formats import MIME, sample
 
 env = dotenv_values(root / ".env")
 if (
@@ -178,8 +180,19 @@ with TemporaryDirectory(prefix="church-dx-check-") as profiles, sync_playwright(
             raw = make_docx(marker=" " + term)
             picker.set_input_files({"name": "빈파일.txt", "mimeType": "text/plain", "buffer": b""})
             page.get_by_role("alert").filter(has_text="비어 있지").wait_for()
+            allowed = picker.get_attribute("accept").split(",")
+            for ext in MIME:
+                assert "." + ext in allowed
+            for ext in ("hwp", "hwpx", "doc", "xlsx", "pptx", "csv"):
+                data, expected = sample(ext)
+                with page.expect_response(lambda r: r.url.endswith("/api/documents/extract")) as result:
+                    picker.set_input_files({"name": "가상 자료." + ext, "mimeType": MIME[ext], "buffer": data})
+                assert result.value.status == 200, (ext, result.value.status)
+                page.locator("textarea").wait_for()
+                page.locator('input[type=file]:enabled').wait_for(state="attached")
+                assert expected in page.locator("textarea").input_value()
             picker.set_input_files({"name": "가상 회의록.docx", "mimeType": DOCX_MIME, "buffer": raw})
-            page.locator("textarea").wait_for()
+            page.get_by_text("가상 회의록.docx", exact=True).wait_for()
             reviewed = page.locator("textarea").input_value()
             assert term in reviewed and "장소\t교육관" in reviewed
             assert page.locator('select[name=document_type_id] option:checked').inner_text() == "회의록"

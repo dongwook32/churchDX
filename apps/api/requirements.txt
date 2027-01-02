@@ -183,3 +183,8 @@ yarl==1.25.1
     #   supabase-functions
 zstandard==0.26.0
     # via pyiceberg
+olefile==0.47
+striprtf==0.0.35
+xlrd==2.0.2
+openpyxl==3.1.5
+et-xmlfile==2.0.0

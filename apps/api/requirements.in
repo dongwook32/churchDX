@@ -8,3 +8,7 @@ defusedxml==0.7.1
 python-multipart==0.0.22
 pytest==9.0.2
 httpx==0.28.1
+olefile==0.47
+striprtf==0.0.35
+xlrd==2.0.2
+openpyxl==3.1.5

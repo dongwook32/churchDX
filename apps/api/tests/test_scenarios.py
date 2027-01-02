@@ -28,6 +28,7 @@ from app.main import app
 from app.rag import answer as rag
 from fastapi import UploadFile
 from pypdf import PdfWriter
+from fixtures.formats import MIME, sample
 from fixtures.word import DOCX_MIME, make_docx
 
 API = settings.supabase_url
@@ -154,6 +155,9 @@ def test_rls_storage_direct(people, owner, term, blocked):
     path = "/storage/v1/object/church-originals/" + d["storage_path"]
     u = people[blocked]
     assert raw(people[owner], path).is_success
+    info = path.replace("/object/", "/object/info/authenticated/")
+    assert raw(people[owner], info).is_success
+    assert not raw(u, info).is_success
     assert not raw(
         people[owner],
         path.replace("/object/", "/object/sign/"),
@@ -448,7 +452,7 @@ def test_invalid_docx(people, invalid):
     assert response.status_code == 422, response.text
 
 
-@pytest.mark.parametrize("extension", ["txt", "pdf", "docx"])
+@pytest.mark.parametrize("extension", sorted(MIME))
 def test_admin_review_and_publish(people, text_pdf, extension):
     admin, member = people["admin"], people["member"]
     me = admin.get("/api/me").json()
@@ -457,6 +461,9 @@ def test_admin_review_and_publish(people, text_pdf, extension):
     elif extension == "docx":
         original, mime, page = make_docx(), DOCX_MIME, None
         text = "가상안내문\n토요일 모임\n장소\t교육관"
+    elif extension != "txt":
+        original, expected = sample(extension)
+        mime, page, text = MIME[extension], None, None
     else:
         text = "가상 안내문"
         original, mime, page = text.encode("utf-8-sig"), "text/plain", None
@@ -469,7 +476,11 @@ def test_admin_review_and_publish(people, text_pdf, extension):
         assert len(pages) == 1 and pages[0]["page_number"] is None
     parts = [p for p in pages if p["content"].strip()]
     assert len(parts) == 1 and parts[0]["page_number"] == page
-    assert list(filter(None, parts[0]["content"].splitlines())) == text.splitlines()
+    if text is None:
+        text = parts[0]["content"].strip()
+        assert expected in text
+    else:
+        assert list(filter(None, parts[0]["content"].splitlines())) == text.splitlines()
     # The unique term appears only in the reviewed text, never in the original.
     letters = str.maketrans("0123456789", "ghijklmnop")  # Avoid date parsing.
     term = "별빛검수" + uuid4().hex[:12].translate(letters)
